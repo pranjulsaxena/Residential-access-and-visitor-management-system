@@ -26,8 +26,9 @@ if env_path.exists():
 # Database
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://ravms:ravms123@localhost:5432/ravms")
 
-# Gemini API
+# API Keys
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 
 # Face Recognition
 FACE_SIMILARITY_THRESHOLD = 0.5       # for live-to-live matching
