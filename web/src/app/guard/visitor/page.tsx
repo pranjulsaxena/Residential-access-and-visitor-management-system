@@ -25,6 +25,8 @@ type PollStatus = {
 };
 
 type IdResult = {
+  success?: boolean;
+  message?: string;
   id_type?: string;
   name?: string;
   id_number?: string;
@@ -236,10 +238,16 @@ export default function NewVisitorPage() {
             {scanLoading ? <><RefreshCw className="size-3 mr-2 animate-spin" /> Scanning…</> : <><Camera className="size-3 mr-2" /> Photograph ID</>}
           </Button>
           {idResult && (
-            <div className="text-xs bg-muted/50 rounded p-2 space-y-1">
-              <p><span className="text-muted-foreground">Type:</span> {idResult.id_type ?? "—"}</p>
-              <p><span className="text-muted-foreground">Name:</span> {idResult.extracted_data?.name ?? idResult.name ?? "—"}</p>
-              <p><span className="text-muted-foreground">Number:</span> {idResult.id_number ?? idResult.extracted_data?.id_number ?? "—"}</p>
+            <div className={`text-xs rounded p-2.5 space-y-1 ${idResult.success === false ? 'bg-destructive/10 border border-destructive/20 text-destructive' : 'bg-muted/50 border border-border'}`}>
+              {idResult.success === false ? (
+                <p className="font-medium">⚠️ {idResult.message || "Could not read ID card. Please enter details manually below."}</p>
+              ) : (
+                <>
+                  <p><span className="text-muted-foreground">Type:</span> <span className="font-medium capitalize">{idResult.id_type ?? "—"}</span></p>
+                  <p><span className="text-muted-foreground">Name:</span> <span className="font-medium">{idResult.extracted_data?.name ?? idResult.name ?? "—"}</span></p>
+                  <p><span className="text-muted-foreground">Number:</span> <span className="font-mono">{idResult.id_number ?? idResult.extracted_data?.id_number ?? "—"}</span></p>
+                </>
+              )}
             </div>
           )}
         </CardContent>
