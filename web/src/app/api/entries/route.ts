@@ -2,14 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-utils";
 
-// GET /api/entries — entry log with filters
+// GET /api/entries — entry/exit logs with person details and search/filters
 export async function GET(req: NextRequest) {
   const { error, user } = await requireAuth("guard", "secretary", "resident");
   if (error) return error;
 
   const gateId = req.nextUrl.searchParams.get("gateId");
   const date = req.nextUrl.searchParams.get("date"); // YYYY-MM-DD
-  const limit = parseInt(req.nextUrl.searchParams.get("limit") || "50");
+  const personType = req.nextUrl.searchParams.get("personType"); // resident | staff | visitor
+  const status = req.nextUrl.searchParams.get("status"); // inside | exited
+  const search = req.nextUrl.searchParams.get("search")?.toLowerCase().trim();
+  const limit = parseInt(req.nextUrl.searchParams.get("limit") || "100");
 
   let dateFilter: { gte: Date; lt: Date } | undefined;
   if (date) {
@@ -23,9 +26,11 @@ export async function GET(req: NextRequest) {
     where: {
       ...(gateId ? { gateId } : user!.role === "guard" ? { gateId: user!.gateId } : {}),
       ...(dateFilter ? { entryTime: dateFilter } : {}),
+      ...(personType && personType !== "all" ? { personType } : {}),
+      ...(status === "inside" ? { exitTime: null } : status === "exited" ? { exitTime: { not: null } } : {}),
     },
     include: {
-      gate: { select: { name: true } },
+      gate: { select: { name: true, location: true } },
       guard: { select: { name: true } },
       plateScan: { select: { extractedNumber: true, matchedVehicleId: true } },
     },
@@ -33,5 +38,96 @@ export async function GET(req: NextRequest) {
     take: limit,
   });
 
-  return NextResponse.json(entries);
+  // Extract unique IDs per category to enrich entries with real names & flats
+  const residentIds = [...new Set(entries.filter((e) => e.personType === "resident").map((e) => e.personId))];
+  const staffIds = [...new Set(entries.filter((e) => e.personType === "staff").map((e) => e.personId))];
+  const visitorIds = [...new Set(entries.filter((e) => e.personType === "visitor").map((e) => e.personId))];
+
+  const [residents, staffList, visitors] = await Promise.all([
+    residentIds.length
+      ? db.resident.findMany({
+          where: { id: { in: residentIds } },
+          include: { flat: { select: { flatNumber: true, building: true } } },
+        })
+      : [],
+    staffIds.length
+      ? db.staff.findMany({
+          where: { id: { in: staffIds } },
+          include: { registeredBy: { include: { flat: { select: { flatNumber: true, building: true } } } } },
+        })
+      : [],
+    visitorIds.length
+      ? db.visitor.findMany({
+          where: { id: { in: visitorIds } },
+          include: {
+            visits: {
+              take: 1,
+              orderBy: { createdAt: "desc" },
+              include: { flat: { select: { flatNumber: true, building: true } } },
+            },
+          },
+        })
+      : [],
+  ]);
+
+  const residentMap = new Map(residents.map((r) => [r.id, r]));
+  const staffMap = new Map(staffList.map((s) => [s.id, s]));
+  const visitorMap = new Map(visitors.map((v) => [v.id, v]));
+
+  // Enrich entries with resolved person details
+  let enrichedEntries = entries.map((entry) => {
+    let personName = "Unknown Person";
+    let personPhone: string | null = null;
+    let flatNumber: string | null = null;
+    let building: string | null = null;
+
+    if (entry.personType === "resident") {
+      const res = residentMap.get(entry.personId);
+      if (res) {
+        personName = res.name;
+        personPhone = res.phone;
+        flatNumber = res.flat?.flatNumber || null;
+        building = res.flat?.building || null;
+      }
+    } else if (entry.personType === "staff") {
+      const staff = staffMap.get(entry.personId);
+      if (staff) {
+        personName = staff.name;
+        personPhone = staff.phone || null;
+        flatNumber = staff.registeredBy?.flat?.flatNumber || null;
+        building = staff.registeredBy?.flat?.building || null;
+      }
+    } else if (entry.personType === "visitor") {
+      const visitor = visitorMap.get(entry.personId);
+      if (visitor) {
+        personName = visitor.name;
+        personPhone = visitor.phone || null;
+        flatNumber = visitor.visits[0]?.flat?.flatNumber || null;
+        building = visitor.visits[0]?.flat?.building || null;
+      }
+    }
+
+    return {
+      ...entry,
+      personName,
+      personPhone,
+      flatNumber,
+      building,
+    };
+  });
+
+  // Apply search query across person name, phone, flat, vehicle, gate
+  if (search) {
+    enrichedEntries = enrichedEntries.filter(
+      (item) =>
+        item.personName.toLowerCase().includes(search) ||
+        (item.personPhone && item.personPhone.includes(search)) ||
+        (item.flatNumber && item.flatNumber.toLowerCase().includes(search)) ||
+        (item.vehicleNumber && item.vehicleNumber.toLowerCase().includes(search)) ||
+        (item.gate?.name && item.gate.name.toLowerCase().includes(search)) ||
+        (item.plateScan?.extractedNumber && item.plateScan.extractedNumber.toLowerCase().includes(search))
+    );
+  }
+
+  return NextResponse.json(enrichedEntries);
 }
