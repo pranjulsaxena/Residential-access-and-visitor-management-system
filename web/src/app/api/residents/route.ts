@@ -17,8 +17,8 @@ export async function GET(req: NextRequest) {
       ...(flatId ? { flatId } : {}),
     },
     include: {
-      flat: { select: { flatNumber: true, building: true } },
-      faceProfiles: { select: { id: true, createdAt: true } },
+      flat: { select: { id: true, flatNumber: true, building: true } },
+      faceProfiles: { select: { id: true, photoUrl: true, createdAt: true } },
       vehicles: true,
     },
     orderBy: { name: "asc" },
@@ -45,12 +45,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { password, ...data } = parsed.data;
+  const { password, username, email, ...data } = parsed.data;
+  const cleanUsername = username?.trim() || null;
+
+  if (cleanUsername) {
+    const existing = await db.resident.findUnique({ where: { username: cleanUsername } });
+    if (existing) {
+      return NextResponse.json({ error: "Username is already taken" }, { status: 409 });
+    }
+  }
 
   const resident = await db.resident.create({
     data: {
       ...data,
-      email: data.email || null,
+      email: email?.trim() || null,
+      username: cleanUsername,
       passwordHash: password ? await bcrypt.hash(password, 12) : null,
     },
   });

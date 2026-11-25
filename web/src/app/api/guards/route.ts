@@ -11,7 +11,7 @@ export async function GET() {
 
   const guards = await db.guard.findMany({
     where: { isActive: true },
-    include: { assignedGate: { select: { name: true, location: true } } },
+    include: { assignedGate: { select: { id: true, name: true, location: true } } },
     orderBy: { name: "asc" },
   });
 
@@ -29,13 +29,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { password, ...data } = parsed.data;
+  const { password, assignedGateId, phone, username, name } = parsed.data;
+
+  const existing = await db.guard.findUnique({ where: { username: username.trim() } });
+  if (existing) {
+    return NextResponse.json({ error: "Guard username already exists" }, { status: 409 });
+  }
 
   const guard = await db.guard.create({
     data: {
-      ...data,
+      name: name.trim(),
+      username: username.trim(),
+      phone: phone?.trim() || null,
+      assignedGateId: assignedGateId || null,
       passwordHash: await bcrypt.hash(password, 12),
     },
+    include: { assignedGate: { select: { id: true, name: true, location: true } } },
   });
 
   const { passwordHash: _, ...safe } = guard;

@@ -33,7 +33,24 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const flat = await db.flat.update({ where: { id }, data: parsed.data });
+  if (parsed.data.flatNumber) {
+    const flatNumber = parsed.data.flatNumber.trim();
+    const conflict = await db.flat.findFirst({
+      where: { flatNumber, NOT: { id } },
+    });
+    if (conflict) {
+      return NextResponse.json({ error: `Flat ${flatNumber} already exists` }, { status: 409 });
+    }
+  }
+
+  const flat = await db.flat.update({
+    where: { id },
+    data: {
+      ...(parsed.data.flatNumber !== undefined ? { flatNumber: parsed.data.flatNumber.trim() } : {}),
+      ...(parsed.data.building !== undefined ? { building: parsed.data.building?.trim() || null } : {}),
+      ...(parsed.data.floor !== undefined ? { floor: parsed.data.floor ?? null } : {}),
+    },
+  });
   return NextResponse.json(flat);
 }
 
@@ -43,6 +60,29 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
   if (error) return error;
 
   const { id } = await params;
+  const flat = await db.flat.findUnique({
+    where: { id },
+    include: {
+      _count: { select: { residents: true, visits: true, guestPasses: true, staffAssignments: true } },
+    },
+  });
+
+  if (!flat) {
+    return NextResponse.json({ error: "Flat not found" }, { status: 404 });
+  }
+
+  if (
+    flat._count.residents > 0 ||
+    flat._count.visits > 0 ||
+    flat._count.guestPasses > 0 ||
+    flat._count.staffAssignments > 0
+  ) {
+    return NextResponse.json(
+      { error: "Cannot delete flat with assigned residents or visit history." },
+      { status: 409 }
+    );
+  }
+
   await db.flat.delete({ where: { id } });
   return NextResponse.json({ success: true });
 }

@@ -1,9 +1,18 @@
 import { z } from "zod";
 
+// ---- Gate ----
+export const createGateSchema = z.object({
+  name: z.string().min(2, "Gate name is required"),
+  location: z.string().optional().or(z.literal("")),
+  isActive: z.boolean().default(true),
+});
+
+export const updateGateSchema = createGateSchema.partial();
+
 // ---- Flat ----
 export const createFlatSchema = z.object({
   flatNumber: z.string().min(1, "Flat number is required"),
-  building: z.string().optional(),
+  building: z.string().optional().or(z.literal("")),
   floor: z.coerce.number().int().optional(),
 });
 
@@ -16,8 +25,8 @@ export const createResidentSchema = z.object({
   phone: z.string().min(10, "Phone must be at least 10 digits"),
   email: z.email("Invalid email").optional().or(z.literal("")),
   isPrimary: z.boolean().default(false),
-  username: z.string().min(3).optional(),
-  password: z.string().min(6).optional(),
+  username: z.string().min(3, "Username must be at least 3 characters").optional().or(z.literal("")),
+  password: z.string().min(6, "Password must be at least 6 characters").optional().or(z.literal("")),
   role: z.enum(["resident", "secretary"]).default("resident"),
 });
 
@@ -26,10 +35,19 @@ export const updateResidentSchema = createResidentSchema.partial();
 // ---- Guard ----
 export const createGuardSchema = z.object({
   name: z.string().min(2, "Name required"),
-  phone: z.string().optional(),
-  username: z.string().min(3, "Username required"),
+  phone: z.string().optional().or(z.literal("")),
+  username: z.string().min(3, "Username must be at least 3 characters"),
   password: z.string().min(6, "Password must be at least 6 characters"),
-  assignedGateId: z.string().uuid().optional(),
+  assignedGateId: z.string().uuid().nullable().optional().or(z.literal("")),
+});
+
+export const updateGuardSchema = z.object({
+  name: z.string().min(2, "Name required").optional(),
+  phone: z.string().nullable().optional().or(z.literal("")),
+  username: z.string().min(3, "Username must be at least 3 characters").optional(),
+  password: z.string().min(6, "Password must be at least 6 characters").optional().or(z.literal("")),
+  assignedGateId: z.string().uuid().nullable().optional().or(z.literal("")),
+  isActive: z.boolean().optional(),
 });
 
 // ---- Vehicle ----

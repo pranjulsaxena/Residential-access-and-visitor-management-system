@@ -15,7 +15,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     include: {
       flat: true,
       vehicles: true,
-      faceProfiles: { select: { id: true, createdAt: true, personType: true } },
+      faceProfiles: { select: { id: true, photoUrl: true, createdAt: true, personType: true } },
     },
   });
 
@@ -36,15 +36,46 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { password, ...data } = parsed.data;
+  const { password, username, email, ...data } = parsed.data;
+  const cleanUsername = username !== undefined ? username.trim() || null : undefined;
+
+  if (cleanUsername) {
+    const conflict = await db.resident.findFirst({
+      where: { username: cleanUsername, NOT: { id } },
+    });
+    if (conflict) {
+      return NextResponse.json({ error: "Username already in use" }, { status: 409 });
+    }
+  }
+
   const updated = await db.resident.update({
     where: { id },
     data: {
       ...data,
+      ...(email !== undefined ? { email: email.trim() || null } : {}),
+      ...(cleanUsername !== undefined ? { username: cleanUsername } : {}),
       ...(password ? { passwordHash: await bcrypt.hash(password, 12) } : {}),
+    },
+    include: {
+      flat: { select: { id: true, flatNumber: true, building: true } },
+      faceProfiles: { select: { id: true, photoUrl: true, createdAt: true } },
     },
   });
 
   const { passwordHash: _pw2, ...safe2 } = updated;
   return NextResponse.json(safe2);
+}
+
+// DELETE /api/residents/[id] — soft-deactivate resident to preserve approvals and audit logs
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { error } = await requireAuth("secretary");
+  if (error) return error;
+
+  const { id } = await params;
+  await db.resident.update({
+    where: { id },
+    data: { status: "inactive" },
+  });
+
+  return NextResponse.json({ success: true });
 }
