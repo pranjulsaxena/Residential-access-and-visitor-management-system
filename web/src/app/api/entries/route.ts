@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
 
   const gateId = req.nextUrl.searchParams.get("gateId");
   const date = req.nextUrl.searchParams.get("date"); // YYYY-MM-DD
-  const personType = req.nextUrl.searchParams.get("personType"); // resident | staff | visitor
+  const personType = req.nextUrl.searchParams.get("personType"); // resident | staff | visitor | vehicle
   const status = req.nextUrl.searchParams.get("status"); // inside | exited
   const search = req.nextUrl.searchParams.get("search")?.toLowerCase().trim();
   const limit = parseInt(req.nextUrl.searchParams.get("limit") || "100");
@@ -39,11 +39,33 @@ export async function GET(req: NextRequest) {
   });
 
   // Extract unique IDs per category to enrich entries with real names & flats
-  const residentIds = [...new Set(entries.filter((e) => e.personType === "resident").map((e) => e.personId))];
-  const staffIds = [...new Set(entries.filter((e) => e.personType === "staff").map((e) => e.personId))];
-  const visitorIds = [...new Set(entries.filter((e) => e.personType === "visitor").map((e) => e.personId))];
+  const residentIds = [
+    ...new Set(
+      entries.filter((e) => e.personType === "resident" && e.personId !== "unknown").map((e) => e.personId)
+    ),
+  ];
+  const staffIds = [
+    ...new Set(
+      entries.filter((e) => e.personType === "staff" && e.personId !== "unknown").map((e) => e.personId)
+    ),
+  ];
+  const guestPassIds = [
+    ...new Set(
+      entries.filter((e) => e.method === "GUEST_PASS" && e.personId !== "unknown").map((e) => e.personId)
+    ),
+  ];
+  const visitorIds = [
+    ...new Set(
+      entries
+        .filter((e) => e.personType === "visitor" && e.method !== "GUEST_PASS" && e.personId !== "unknown")
+        .map((e) => e.personId)
+    ),
+  ];
+  const visitIds = [
+    ...new Set(entries.map((e) => e.visitId).filter((id): id is string => !!id)),
+  ];
 
-  const [residents, staffList, visitors] = await Promise.all([
+  const [residents, staffList, guestPasses, visitors, visits] = await Promise.all([
     residentIds.length
       ? db.resident.findMany({
           where: { id: { in: residentIds } },
@@ -54,6 +76,12 @@ export async function GET(req: NextRequest) {
       ? db.staff.findMany({
           where: { id: { in: staffIds } },
           include: { registeredBy: { include: { flat: { select: { flatNumber: true, building: true } } } } },
+        })
+      : [],
+    guestPassIds.length
+      ? db.guestPass.findMany({
+          where: { id: { in: guestPassIds } },
+          include: { flat: { select: { flatNumber: true, building: true } } },
         })
       : [],
     visitorIds.length
@@ -68,11 +96,22 @@ export async function GET(req: NextRequest) {
           },
         })
       : [],
+    visitIds.length
+      ? db.visit.findMany({
+          where: { id: { in: visitIds } },
+          include: {
+            visitor: { select: { name: true, phone: true } },
+            flat: { select: { flatNumber: true, building: true } },
+          },
+        })
+      : [],
   ]);
 
   const residentMap = new Map(residents.map((r) => [r.id, r]));
   const staffMap = new Map(staffList.map((s) => [s.id, s]));
+  const guestPassMap = new Map(guestPasses.map((p) => [p.id, p]));
   const visitorMap = new Map(visitors.map((v) => [v.id, v]));
+  const visitMap = new Map(visits.map((v) => [v.id, v]));
 
   // Enrich entries with resolved person details
   let enrichedEntries = entries.map((entry) => {
@@ -97,14 +136,34 @@ export async function GET(req: NextRequest) {
         flatNumber = staff.registeredBy?.flat?.flatNumber || null;
         building = staff.registeredBy?.flat?.building || null;
       }
+    } else if (entry.method === "GUEST_PASS") {
+      const pass = guestPassMap.get(entry.personId);
+      if (pass) {
+        personName = `${pass.guestName} (Guest Pass)`;
+        personPhone = pass.guestPhone || null;
+        flatNumber = pass.flat?.flatNumber || null;
+        building = pass.flat?.building || null;
+      } else {
+        personName = "Guest Pass Visitor";
+      }
     } else if (entry.personType === "visitor") {
+      const linkedVisit = entry.visitId ? visitMap.get(entry.visitId) : undefined;
       const visitor = visitorMap.get(entry.personId);
-      if (visitor) {
+      if (linkedVisit) {
+        personName = linkedVisit.visitor?.name || visitor?.name || "Visitor";
+        personPhone = linkedVisit.visitor?.phone || visitor?.phone || null;
+        flatNumber = linkedVisit.flat?.flatNumber || null;
+        building = linkedVisit.flat?.building || null;
+      } else if (visitor) {
         personName = visitor.name;
         personPhone = visitor.phone || null;
         flatNumber = visitor.visits[0]?.flat?.flatNumber || null;
         building = visitor.visits[0]?.flat?.building || null;
+      } else if (entry.vehicleNumber) {
+        personName = `Visitor Vehicle (${entry.vehicleNumber})`;
       }
+    } else if (entry.vehicleNumber) {
+      personName = `Vehicle ${entry.vehicleNumber}`;
     }
 
     return {

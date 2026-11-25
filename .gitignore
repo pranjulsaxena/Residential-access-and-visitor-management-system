@@ -22,9 +22,9 @@ web/.env
 ai-service/.env
 
 # Uploads & Media (Runtime data)
-uploads/
-uploads/*
-!uploads/.gitkeep
+/uploads/
+/uploads/*
+!/uploads/.gitkeep
 
 # ML Models (Large weights downloaded at runtime)
 models/

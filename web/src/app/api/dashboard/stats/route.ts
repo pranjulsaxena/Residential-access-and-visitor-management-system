@@ -19,18 +19,20 @@ export async function GET() {
     residentEntries,
     visitorEntries,
     staffEntries,
+    vehicleEntries,
     unknownEntries,
   ] = await Promise.all([
     db.entryLog.count({
       where: { entryTime: { gte: today, lt: tomorrow } },
     }),
     db.entryLog.count({
-      where: { entryTime: { gte: today }, exitTime: null },
+      where: { exitTime: null },
     }),
     db.approval.count({ where: { status: "pending" } }),
     db.entryLog.count({ where: { personType: "resident", entryTime: { gte: today, lt: tomorrow } } }),
     db.entryLog.count({ where: { personType: "visitor", entryTime: { gte: today, lt: tomorrow } } }),
     db.entryLog.count({ where: { personType: "staff", entryTime: { gte: today, lt: tomorrow } } }),
+    db.entryLog.count({ where: { personType: "vehicle", entryTime: { gte: today, lt: tomorrow } } }),
     db.entryLog.count({ where: { personType: "unknown", entryTime: { gte: today, lt: tomorrow } } }),
   ]);
 
@@ -42,6 +44,7 @@ export async function GET() {
       resident: residentEntries,
       visitor: visitorEntries,
       staff: staffEntries,
+      vehicle: vehicleEntries,
       unknown: unknownEntries,
     },
   });

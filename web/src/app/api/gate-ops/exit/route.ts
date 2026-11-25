@@ -11,7 +11,7 @@ import { requireAuth } from "@/lib/auth-utils";
  * - Option D: { personId: string, personType: string }
  */
 export async function POST(req: NextRequest) {
-  const { error } = await requireAuth("guard");
+  const { error } = await requireAuth("guard", "secretary");
   if (error) return error;
 
   let body: Record<string, string>;
