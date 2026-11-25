@@ -45,8 +45,8 @@ export async function GET(req: NextRequest) {
 
 // POST /api/visits — guard creates a visit
 export async function POST(req: NextRequest) {
-  const { error } = await requireAuth("guard");
-  if (error) return error;
+  const { error, user } = await requireAuth("guard");
+  if (error || !user) return error;
 
   const body = await req.json();
   const parsed = createVisitSchema.safeParse(body);
@@ -55,15 +55,33 @@ export async function POST(req: NextRequest) {
   }
 
   const {
-    gateId, guardId, flatId, purpose, visitType,
-    visitorName, visitorPhone,
-    photoUrl, vehicleNumber,
-    idDocument, impersonationCheck,
+    gateId: rawGateId,
+    guardId: rawGuardId,
+    flatId,
+    purpose,
+    visitType,
+    visitorName,
+    visitorPhone,
+    photoUrl,
+    vehicleNumber,
+    idDocument,
+    impersonationCheck,
   } = parsed.data;
 
-  // Get the primary resident of the flat
+  const guardId = rawGuardId || user.id;
+  let gateId = rawGateId || user.gateId;
+  if (!gateId) {
+    const guard = await db.guard.findUnique({ where: { id: guardId }, select: { assignedGateId: true } });
+    gateId = guard?.assignedGateId || undefined;
+  }
+  if (!gateId) {
+    return NextResponse.json({ error: "No gate assigned to guard" }, { status: 400 });
+  }
+
+  // Get the primary resident (or fallback to any active resident) of the flat
   const primaryResident = await db.resident.findFirst({
-    where: { flatId, isPrimary: true, status: "active" },
+    where: { flatId, status: "active" },
+    orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
   });
 
   if (!primaryResident) {

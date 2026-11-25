@@ -59,21 +59,34 @@ export const createVehicleSchema = z.object({
 });
 
 // ---- Staff ----
+const timeHHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be in HH:MM format");
+
 export const createStaffSchema = z.object({
   registeredById: z.string().uuid("Invalid resident ID"),
   name: z.string().min(2, "Name required"),
-  phone: z.string().optional(),
+  phone: z.string().optional().or(z.literal("")),
   role: z.string().min(1, "Role required"), // e.g. "maid", "driver"
   clearanceLevel: z.enum(["flat", "building", "society"]).optional(),
   allowedTimeWindow: z
-    .object({ start: z.string(), end: z.string() })
+    .object({ start: timeHHMM, end: timeHHMM })
+    .optional(),
+});
+
+export const updateStaffSchema = z.object({
+  name: z.string().min(2, "Name required").optional(),
+  phone: z.string().nullable().optional().or(z.literal("")),
+  role: z.string().min(1, "Role required").optional(),
+  clearanceLevel: z.enum(["flat", "building", "society"]).optional(),
+  allowedTimeWindow: z
+    .object({ start: timeHHMM, end: timeHHMM })
+    .nullable()
     .optional(),
 });
 
 // ---- Visit ----
 export const createVisitSchema = z.object({
-  gateId: z.string().uuid(),
-  guardId: z.string().uuid(),
+  gateId: z.string().uuid().optional().or(z.literal("")),
+  guardId: z.string().uuid().optional().or(z.literal("")),
   flatId: z.string().uuid(),
   purpose: z.string().min(1, "Purpose required"),
   visitType: z.string().default("visitor"), // visitor | delivery | contractor

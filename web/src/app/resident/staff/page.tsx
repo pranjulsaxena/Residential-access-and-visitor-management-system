@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { formatTimeWindow, normalizeTimeWindow } from "@/lib/staff-policy";
 import {
   Users,
   Plus,
@@ -19,6 +20,8 @@ import {
   Upload,
   CheckCircle,
   X,
+  Clock,
+  Edit3,
 } from "lucide-react";
 
 type StaffMember = {
@@ -27,6 +30,7 @@ type StaffMember = {
   role: string;
   phone: string | null;
   clearanceLevel: string;
+  allowedTimeWindow?: { start: string; end: string } | null;
   faceProfiles: { id: string; createdAt: string; photoUrl?: string }[];
   registeredBy?: { name: string; flat?: { flatNumber: string } };
 };
@@ -40,9 +44,22 @@ export default function StaffPage() {
   const [name, setName] = useState("");
   const [role, setRole] = useState("maid");
   const [phone, setPhone] = useState("");
+  const [startTime, setStartTime] = useState("06:00");
+  const [endTime, setEndTime] = useState("22:00");
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  // Edit staff modal state
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState("maid");
+  const [editPhone, setEditPhone] = useState("");
+  const [editClearance, setEditClearance] = useState<"flat" | "building" | "society">("flat");
+  const [editStartTime, setEditStartTime] = useState("06:00");
+  const [editEndTime, setEditEndTime] = useState("22:00");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState("");
 
   // Face enrollment modal state
   const [enrollingStaff, setEnrollingStaff] = useState<StaffMember | null>(null);
@@ -112,7 +129,6 @@ export default function StaffPage() {
     }, "image/jpeg", 0.9);
   }, [enrollingStaff, stopCamera]);
 
-  // Handle file upload
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -123,7 +139,6 @@ export default function StaffPage() {
     }
   };
 
-  // Open enrollment dialog
   const openEnrollment = (member: StaffMember) => {
     setEnrollingStaff(member);
     setPhotoFile(null);
@@ -133,7 +148,6 @@ export default function StaffPage() {
     setEnrollMode("upload");
   };
 
-  // Close enrollment dialog
   const closeEnrollment = () => {
     stopCamera();
     setEnrollingStaff(null);
@@ -144,7 +158,46 @@ export default function StaffPage() {
     setEnrollSuccess("");
   };
 
-  // Submit Face Enrollment to /api/staff/[id]/face
+  const openEditModal = (member: StaffMember) => {
+    const win = normalizeTimeWindow(member.allowedTimeWindow);
+    setEditingStaff(member);
+    setEditName(member.name);
+    setEditRole(member.role);
+    setEditPhone(member.phone || "");
+    setEditClearance((member.clearanceLevel as "flat" | "building" | "society") || "flat");
+    setEditStartTime(win.start);
+    setEditEndTime(win.end);
+    setEditError("");
+  };
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStaff) return;
+    setSavingEdit(true);
+    setEditError("");
+    try {
+      const res = await fetch(`/api/staff/${editingStaff.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editName.trim(),
+          role: editRole,
+          phone: editPhone.trim(),
+          clearanceLevel: editClearance,
+          allowedTimeWindow: { start: editStartTime, end: editEndTime },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Failed to update staff");
+      qc.invalidateQueries({ queryKey: ["my-staff"] });
+      setEditingStaff(null);
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
   const handleEnrollFace = async () => {
     if (!enrollingStaff || !photoFile) {
       setEnrollError("Please capture or select a face photo first.");
@@ -169,10 +222,11 @@ export default function StaffPage() {
         throw new Error(data.error || "Face enrollment failed.");
       }
 
-      setEnrollSuccess(`Face enrolled successfully! ${enrollingStaff.name} now has Trust Level 4 auto-entry during working hours.`);
+      setEnrollSuccess(
+        `Face enrolled successfully! ${enrollingStaff.name} now has Trust Level 4 auto-entry during ${formatTimeWindow(enrollingStaff.allowedTimeWindow)}.`
+      );
       qc.invalidateQueries({ queryKey: ["my-staff"] });
 
-      // Auto close after 1.8 seconds on success
       setTimeout(() => {
         closeEnrollment();
       }, 1800);
@@ -192,13 +246,21 @@ export default function StaffPage() {
       const res = await fetch("/api/staff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ registeredById: session?.user.id, name, role, phone }),
+        body: JSON.stringify({
+          registeredById: session?.user.id,
+          name,
+          role,
+          phone,
+          allowedTimeWindow: { start: startTime, end: endTime },
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to register staff");
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Failed to register staff");
       qc.invalidateQueries({ queryKey: ["my-staff"] });
       setName("");
       setPhone("");
+      setStartTime("06:00");
+      setEndTime("22:00");
       setAdding(false);
     } catch (err) {
       setError((err as Error).message);
@@ -207,7 +269,6 @@ export default function StaffPage() {
     }
   }
 
-  // Remove staff member
   async function removeStaff(id: string) {
     if (!confirm("Are you sure you want to remove this staff member?")) return;
     setDeleting(id);
@@ -221,7 +282,6 @@ export default function StaffPage() {
 
   return (
     <div className="max-w-xl mx-auto space-y-5 p-4">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
@@ -229,7 +289,7 @@ export default function StaffPage() {
             Domestic Staff Management
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Register domestic staff & enroll biometrics for fast-track gate clearance
+            Register domestic staff, configure working-hour windows, and enroll face biometrics
           </p>
         </div>
         <Button size="sm" onClick={() => setAdding(!adding)} className="bg-violet-600 hover:bg-violet-700">
@@ -237,13 +297,13 @@ export default function StaffPage() {
         </Button>
       </div>
 
-      {/* Trust Level 4 Info Banner */}
+      {/* Trust Level 4 Policy Banner */}
       <div className="rounded-lg bg-violet-50/80 border border-violet-200 p-3 text-xs text-violet-900 flex items-start gap-2.5">
         <ShieldCheck className="size-4 text-violet-600 shrink-0 mt-0.5" />
         <div>
-          <p className="font-semibold">Trust Level 4 — Automated Staff Gate Access</p>
+          <p className="font-semibold">Trust Level 4 — Schedule-Enforced Gate Access</p>
           <p className="text-[11px] text-violet-700 mt-0.5">
-            Enrolling a staff member&apos;s face enables instant AI face recognition at the security gate during standard working hours (6:00 AM – 10:00 PM) without resident calls.
+            Enrolled staff pass automatically during their configured hours. Arrivals outside that schedule trigger a live approval alert to your flat.
           </p>
         </div>
       </div>
@@ -254,7 +314,7 @@ export default function StaffPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-sm">Register New Staff Member</CardTitle>
             <CardDescription className="text-xs">
-              Staff will be assigned to your flat. You can enroll their face photo right after.
+              Configure name, role, phone, and allowed entry hours.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -298,6 +358,29 @@ export default function StaffPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="s-start" className="text-xs">Allowed Entry From</Label>
+                  <Input
+                    id="s-start"
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="s-end" className="text-xs">Allowed Entry Until</Label>
+                  <Input
+                    id="s-end"
+                    type="time"
+                    value={endTime}
+                    onChange={(e) => setEndTime(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
               {error && <p className="text-xs text-destructive font-medium">{error}</p>}
 
               <div className="flex gap-2 justify-end pt-1">
@@ -334,7 +417,6 @@ export default function StaffPage() {
               return (
                 <div key={s.id} className="p-4 flex items-center justify-between gap-3 hover:bg-muted/30 transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
-                    {/* Photo or Avatar */}
                     <div className="relative">
                       {photoUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -355,9 +437,8 @@ export default function StaffPage() {
                       )}
                     </div>
 
-                    {/* Details */}
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm font-semibold text-slate-900 truncate">{s.name}</p>
                         <Badge variant="outline" className="text-[10px] capitalize px-1.5 py-0">
                           {s.role}
@@ -367,31 +448,40 @@ export default function StaffPage() {
                         {s.phone ? s.phone : "No phone number"}
                       </p>
 
-                      {/* Biometric Status Badge */}
-                      <div className="mt-1 flex items-center gap-1.5">
+                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                         {isEnrolled ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-green-700 bg-green-50 border border-green-200 px-2 py-0.5 rounded-full">
-                            <ShieldCheck className="size-3" /> Trust Level 4: Face Enrolled
+                            <ShieldCheck className="size-3" /> Trust Level 4
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                             <AlertCircle className="size-3" /> Manual Check-in Only
                           </span>
                         )}
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                          <Clock className="size-3" /> {formatTimeWindow(s.allowedTimeWindow)}
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <Button
                       variant={isEnrolled ? "outline" : "default"}
                       size="sm"
                       onClick={() => openEnrollment(s)}
-                      className={`text-xs gap-1.5 ${!isEnrolled ? "bg-violet-600 hover:bg-violet-700" : ""}`}
+                      className={`text-xs gap-1 ${!isEnrolled ? "bg-violet-600 hover:bg-violet-700" : ""}`}
                     >
                       <Camera className="size-3.5" />
-                      {isEnrolled ? "Update Face" : "Enroll Face"}
+                      {isEnrolled ? "Face" : "Enroll"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openEditModal(s)}
+                      title="Edit schedule & details"
+                    >
+                      <Edit3 className="size-3.5" />
                     </Button>
                     <Button
                       variant="ghost"
@@ -410,6 +500,90 @@ export default function StaffPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Edit Schedule / Details Modal */}
+      {editingStaff && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <Card className="w-full max-w-md bg-white shadow-xl border-slate-200">
+            <CardHeader className="pb-3 flex flex-row items-center justify-between border-b">
+              <div>
+                <CardTitle className="text-base">Edit Staff Policy: {editingStaff.name}</CardTitle>
+                <CardDescription className="text-xs">Customize allowed entry schedule and role details</CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setEditingStaff(null)} className="h-8 w-8 p-0 rounded-full">
+                <X className="size-4" />
+              </Button>
+            </CardHeader>
+            <CardContent className="pt-4">
+              <form onSubmit={saveEdit} className="space-y-3">
+                {editError && <p className="text-xs text-destructive">{editError}</p>}
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Full Name *</Label>
+                  <Input value={editName} onChange={(e) => setEditName(e.target.value)} required />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Role</Label>
+                    <select
+                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      value={editRole}
+                      onChange={(e) => setEditRole(e.target.value)}
+                    >
+                      <option value="maid">House Maid</option>
+                      <option value="cook">Cook / Chef</option>
+                      <option value="driver">Driver</option>
+                      <option value="nurse">Nurse / Caregiver</option>
+                      <option value="cleaner">Cleaner</option>
+                      <option value="tutor">Home Tutor</option>
+                      <option value="other">Other Domestic Help</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Phone</Label>
+                    <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Allowed Entry From</Label>
+                    <Input type="time" value={editStartTime} onChange={(e) => setEditStartTime(e.target.value)} required />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Allowed Entry Until</Label>
+                    <Input type="time" value={editEndTime} onChange={(e) => setEditEndTime(e.target.value)} required />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Clearance Scope</Label>
+                  <select
+                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                    value={editClearance}
+                    onChange={(e) => setEditClearance(e.target.value as "flat" | "building" | "society")}
+                  >
+                    <option value="flat">Flat Only</option>
+                    <option value="building">Building</option>
+                    <option value="society">Full Society</option>
+                  </select>
+                </div>
+
+                <div className="flex gap-2 pt-2 border-t">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setEditingStaff(null)} className="flex-1">
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={savingEdit} className="flex-1 bg-violet-600 hover:bg-violet-700">
+                    {savingEdit ? <RefreshCw className="size-3.5 mr-1.5 animate-spin" /> : null}
+                    Save Schedule
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* Biometric Face Enrollment Modal */}
       {enrollingStaff && (
@@ -430,7 +604,6 @@ export default function StaffPage() {
               </Button>
             </CardHeader>
             <CardContent className="space-y-4 pt-4">
-              {/* Mode Selector */}
               <div className="flex rounded-lg bg-slate-100 p-1">
                 <button
                   type="button"
@@ -458,7 +631,6 @@ export default function StaffPage() {
                 </button>
               </div>
 
-              {/* Upload Mode */}
               {enrollMode === "upload" && (
                 <div className="space-y-3">
                   <input
@@ -499,7 +671,6 @@ export default function StaffPage() {
                 </div>
               )}
 
-              {/* Live Camera Mode */}
               {enrollMode === "camera" && (
                 <div className="space-y-3">
                   <div className="relative bg-black rounded-lg overflow-hidden aspect-video flex items-center justify-center">
@@ -533,14 +704,12 @@ export default function StaffPage() {
                 </div>
               )}
 
-              {/* Error Message */}
               {enrollError && (
                 <div className="rounded-md bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive font-medium">
                   {enrollError}
                 </div>
               )}
 
-              {/* Success Message */}
               {enrollSuccess && (
                 <div className="rounded-md bg-green-50 border border-green-200 p-2.5 text-xs text-green-800 font-medium flex items-center gap-2">
                   <CheckCircle className="size-4 text-green-600 shrink-0" />
@@ -548,7 +717,6 @@ export default function StaffPage() {
                 </div>
               )}
 
-              {/* Action Buttons */}
               <div className="flex gap-2 pt-2 border-t">
                 <Button variant="outline" size="sm" onClick={closeEnrollment} className="flex-1">
                   Cancel

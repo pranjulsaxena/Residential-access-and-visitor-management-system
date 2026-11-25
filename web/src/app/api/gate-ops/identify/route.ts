@@ -2,25 +2,34 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-utils";
 import { callAI } from "@/lib/ai-client";
+import { isWithinAllowedTimeWindow, formatTimeWindow, normalizeTimeWindow } from "@/lib/staff-policy";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 
 /**
  * POST /api/gate-ops/identify
- * Guard captures a photo → AI matches face → returns who it is
+ * Guard captures a photo → AI matches face → returns who it is & policy action
  * Body: multipart form with `photo` file + `gateId` + `guardId`
  */
 export async function POST(req: NextRequest) {
   const { error, user } = await requireAuth("guard");
-  if (error) return error;
+  if (error || !user) return error;
 
   const formData = await req.formData();
   const file = formData.get("photo") as File | null;
-  const gateId = (formData.get("gateId") as string) || user!.gateId;
-  const guardId = (formData.get("guardId") as string) || user!.id;
+  let gateId = (formData.get("gateId") as string) || user.gateId;
+  const guardId = (formData.get("guardId") as string) || user.id;
 
   if (!file) return NextResponse.json({ error: "No photo provided" }, { status: 400 });
-  if (!gateId) return NextResponse.json({ error: "No gateId" }, { status: 400 });
+
+  if (!gateId) {
+    const guard = await db.guard.findUnique({
+      where: { id: guardId },
+      select: { assignedGateId: true },
+    });
+    gateId = guard?.assignedGateId || undefined;
+  }
+  if (!gateId) return NextResponse.json({ error: "No gateId assigned" }, { status: 400 });
 
   // Save incoming photo
   const dateStr = new Date().toISOString().split("T")[0];
@@ -62,21 +71,26 @@ export async function POST(req: NextRequest) {
   const confidenceScore = matchResult.confidence ?? matchResult.similarity ?? 0.0;
   const personType = matchResult.person_type;
 
-  // --- RESIDENT MATCH → auto-entry ---
+  // --- RESIDENT MATCH → auto-entry (Trust Level 5) ---
   if (isMatched && personType === "resident" && matchedPersonId) {
     const resident = await db.resident.findUnique({
       where: { id: matchedPersonId },
       include: { flat: true },
     });
-    if (!resident) {
-      return NextResponse.json({ error: "Resident record not found" }, { status: 500 });
+    if (!resident || resident.status !== "active") {
+      return NextResponse.json({
+        action: "collect_info",
+        trust_level: 1,
+        person_type: "unknown",
+        photo_url: photoUrl,
+        message: "Matched resident profile is inactive. Please verify manually.",
+      });
     }
 
-    // Create EntryLog automatically
     const entryLog = await db.entryLog.create({
       data: {
         gateId,
-        guardId: guardId!,
+        guardId,
         personType: "resident",
         personId: resident.id,
         method: "face",
@@ -101,26 +115,67 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // --- STAFF MATCH → check time window ---
+  // --- STAFF MATCH → check configured time-window policy ---
   if (isMatched && personType === "staff" && matchedPersonId) {
     const staff = await db.staff.findUnique({
       where: { id: matchedPersonId },
       include: {
-        registeredBy: { select: { name: true, flat: { select: { flatNumber: true } } } },
+        registeredBy: {
+          select: {
+            id: true,
+            name: true,
+            flat: { select: { id: true, flatNumber: true, building: true } },
+          },
+        },
+        flatAssignments: {
+          include: {
+            flat: { select: { id: true, flatNumber: true, building: true } },
+          },
+        },
       },
     });
 
-    const now = new Date();
-    const hour = now.getHours();
-    const isWorkingHours = hour >= 6 && hour <= 22; // Basic time window
+    if (!staff || !staff.isActive) {
+      return NextResponse.json({
+        action: "collect_info",
+        trust_level: 1,
+        person_type: "unknown",
+        photo_url: photoUrl,
+        message: "Staff profile is inactive or removed. Collect visitor info instead.",
+      });
+    }
+
+    const assignedFlats =
+      staff.flatAssignments.length > 0
+        ? staff.flatAssignments.map((fa) => fa.flat)
+        : staff.registeredBy?.flat
+        ? [staff.registeredBy.flat]
+        : [];
+
+    const primaryFlat = assignedFlats[0] || staff.registeredBy?.flat || null;
+    const allowedWindow = normalizeTimeWindow(staff.allowedTimeWindow);
+    const isWorkingHours = isWithinAllowedTimeWindow(staff.allowedTimeWindow);
+
+    const staffPayload = {
+      id: staff.id,
+      name: staff.name,
+      role: staff.role,
+      phone: staff.phone,
+      clearanceLevel: staff.clearanceLevel,
+      allowedTimeWindow: allowedWindow,
+      flatId: primaryFlat?.id ?? null,
+      flatNumber: primaryFlat?.flatNumber ?? null,
+      building: primaryFlat?.building ?? null,
+      assignedFlats,
+    };
 
     if (isWorkingHours) {
       const entryLog = await db.entryLog.create({
         data: {
           gateId,
-          guardId: guardId!,
+          guardId,
           personType: "staff",
-          personId: matchedPersonId,
+          personId: staff.id,
           method: "face",
           confidence: confidenceScore,
           photoUrl,
@@ -131,21 +186,27 @@ export async function POST(req: NextRequest) {
         action: "auto_entry",
         trust_level: 4,
         person_type: "staff",
-        staff_name: staff?.name,
-        staff_flat: staff?.registeredBy?.flat?.flatNumber,
+        staff: staffPayload,
+        staff_name: staff.name,
+        staff_flat: primaryFlat?.flatNumber,
         similarity: confidenceScore,
         entry_log_id: entryLog.id,
         photo_url: photoUrl,
       });
-    } else {
-      return NextResponse.json({
-        action: "escalate",
-        trust_level: 2,
-        person_type: "staff",
-        reason: "Outside working hours",
-        photo_url: photoUrl,
-      });
     }
+
+    // Outside configured working hours → escalate to flat resident
+    return NextResponse.json({
+      action: "escalate",
+      trust_level: 2,
+      person_type: "staff",
+      staff: staffPayload,
+      staff_name: staff.name,
+      staff_flat: primaryFlat?.flatNumber,
+      similarity: confidenceScore,
+      reason: `Outside permitted schedule (${formatTimeWindow(allowedWindow)}). Resident confirmation required.`,
+      photo_url: photoUrl,
+    });
   }
 
   // --- NO MATCH → collect visitor info ---

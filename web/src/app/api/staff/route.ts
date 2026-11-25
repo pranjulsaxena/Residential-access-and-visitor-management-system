@@ -15,12 +15,13 @@ export async function GET(req: NextRequest) {
     where: {
       isActive: true,
       ...(registeredById ? { registeredById } : {}),
-      ...(flatId
-        ? { flatAssignments: { some: { flatId } } }
-        : {}),
+      ...(flatId ? { flatAssignments: { some: { flatId } } } : {}),
     },
     include: {
-      registeredBy: { select: { name: true, flat: { select: { flatNumber: true } } } },
+      registeredBy: { select: { name: true, flat: { select: { id: true, flatNumber: true, building: true } } } },
+      flatAssignments: {
+        include: { flat: { select: { id: true, flatNumber: true, building: true } } },
+      },
       faceProfiles: { select: { id: true, createdAt: true, photoUrl: true } },
     },
     orderBy: { name: "asc" },
@@ -54,8 +55,8 @@ export async function POST(req: NextRequest) {
   // Create staff + auto-assign to resident's flat
   const staff = await db.staff.create({
     data: {
-      name: staffData.name,
-      phone: staffData.phone,
+      name: staffData.name.trim(),
+      phone: staffData.phone?.trim() || null,
       role: staffData.role,
       clearanceLevel: staffData.clearanceLevel || "flat",
       allowedTimeWindow: staffData.allowedTimeWindow ?? undefined,
@@ -64,7 +65,11 @@ export async function POST(req: NextRequest) {
         create: { flatId: registrar.flatId },
       },
     },
-    include: { flatAssignments: true },
+    include: {
+      flatAssignments: {
+        include: { flat: { select: { id: true, flatNumber: true, building: true } } },
+      },
+    },
   });
 
   return NextResponse.json(staff, { status: 201 });
