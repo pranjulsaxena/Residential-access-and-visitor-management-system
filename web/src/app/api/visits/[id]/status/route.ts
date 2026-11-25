@@ -28,6 +28,13 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   return NextResponse.json({
     visitId: visit.id,
     status: visit.status,
-    latestApproval: visit.approval || null,
+    latestApproval: visit.approval
+      ? {
+          status: visit.approval.status,
+          note: visit.approval.note,
+          notes: visit.approval.note,
+          respondedAt: visit.approval.respondedAt,
+        }
+      : null,
   });
 }
