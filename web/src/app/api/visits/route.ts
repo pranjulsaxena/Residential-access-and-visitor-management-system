@@ -58,6 +58,7 @@ export async function POST(req: NextRequest) {
     gateId, guardId, flatId, purpose, visitType,
     visitorName, visitorPhone,
     photoUrl, vehicleNumber,
+    idDocument, impersonationCheck,
   } = parsed.data;
 
   // Get the primary resident of the flat
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No primary resident found for this flat" }, { status: 404 });
   }
 
-  // Create Visitor → Visit → Approval in a transaction
+  // Create Visitor → Visit → IdDocument → ImpersonationCheck → Approval in a transaction
   const result = await db.$transaction(async (tx) => {
     const visitor = await tx.visitor.create({
       data: {
@@ -91,6 +92,37 @@ export async function POST(req: NextRequest) {
         vehicleNumber,
       },
     });
+
+    let docRecord = null;
+    if (idDocument) {
+      docRecord = await tx.idDocument.create({
+        data: {
+          visitorId: visitor.id,
+          visitId: visit.id,
+          documentType: idDocument.documentType,
+          idCategory: idDocument.idCategory || "other",
+          extractedData: (idDocument.extractedData as object) || {},
+          rawImageUrl: idDocument.rawImageUrl,
+          idNumber: idDocument.idNumber || null,
+          formatValid: idDocument.formatValid ?? null,
+          idPhotoUrl: idDocument.idPhotoUrl || null,
+        },
+      });
+    }
+
+    if (impersonationCheck && docRecord) {
+      await tx.impersonationCheck.create({
+        data: {
+          idDocumentId: docRecord.id,
+          visitId: visit.id,
+          livePhotoUrl: impersonationCheck.livePhotoUrl,
+          idPhotoUrl: impersonationCheck.idPhotoUrl,
+          similarityScore: impersonationCheck.similarityScore,
+          result: impersonationCheck.result,
+          guardDecision: impersonationCheck.guardDecision || null,
+        },
+      });
+    }
 
     const approval = await tx.approval.create({
       data: {

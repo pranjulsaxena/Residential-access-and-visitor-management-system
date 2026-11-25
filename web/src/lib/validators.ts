@@ -67,6 +67,27 @@ export const createVisitSchema = z.object({
   // Optional photo path (set after live photo capture)
   photoUrl: z.string().optional(),
   vehicleNumber: z.string().optional(),
+  // Anti-impersonation and ID document record
+  idDocument: z
+    .object({
+      documentType: z.string(),
+      idCategory: z.string().default("other"),
+      extractedData: z.record(z.string(), z.unknown()).default({}),
+      rawImageUrl: z.string(),
+      idNumber: z.string().optional(),
+      formatValid: z.boolean().optional(),
+      idPhotoUrl: z.string().optional(),
+    })
+    .optional(),
+  impersonationCheck: z
+    .object({
+      similarityScore: z.number(),
+      result: z.string(), // match | mismatch | no_face
+      livePhotoUrl: z.string(),
+      idPhotoUrl: z.string(),
+      guardDecision: z.string().optional(),
+    })
+    .optional(),
 });
 
 // ---- Entry ----

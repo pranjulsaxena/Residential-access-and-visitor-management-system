@@ -76,6 +76,12 @@ export default function IdentifyPage() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Identification failed");
         setResult(data);
+        if (data.action === "collect_info") {
+          try {
+            sessionStorage.setItem("pendingVisitorFace", canvas.toDataURL("image/jpeg", 0.9));
+            if (data.photo_url) sessionStorage.setItem("pendingVisitorFaceUrl", data.photo_url);
+          } catch {}
+        }
         stopCamera();
       } catch (err) {
         setError((err as Error).message);
