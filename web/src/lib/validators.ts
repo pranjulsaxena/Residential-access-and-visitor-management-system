@@ -92,13 +92,23 @@ export const createVisitSchema = z.object({
 
 // ---- Entry ----
 export const createEntrySchema = z.object({
-  gateId: z.string().uuid(),
-  guardId: z.string().uuid(),
+  gateId: z.string().uuid().optional().or(z.literal("")),
+  guardId: z.string().uuid().optional().or(z.literal("")),
   personType: z.enum(["resident", "visitor", "staff", "vehicle", "unknown"]),
   personId: z.string().default("unknown"),
-  visitId: z.string().uuid().optional(),
+  visitId: z.string().uuid().optional().or(z.literal("")),
   method: z.string().default("manual"), // face | manual | plate
   confidence: z.number().min(0).max(1).optional(),
   photoUrl: z.string().optional(),
   vehicleNumber: z.string().optional(),
+  plateScan: z
+    .object({
+      plateImageUrl: z.string().optional(),
+      extractedNumber: z.string().optional(),
+      ocrConfidence: z.number().optional(),
+      manualOverride: z.string().optional(),
+      matchedVehicleId: z.string().uuid().optional().nullable(),
+      verificationStatus: z.string().default("unverified"),
+    })
+    .optional(),
 });
