@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-utils";
 
 // POST /api/guest-passes/verify — guard verifies an OTP pass code
@@ -37,7 +37,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (pass.status === "expired" || pass.validUntil < now) {
-    // Ensure it's marked expired
     await prisma.guestPass.update({
       where: { id: pass.id },
       data: { status: "expired" },
@@ -57,15 +56,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Find the guard from session
-  const guard = await prisma.guard.findFirst({
-    where: { username: user!.username as string },
-    select: { id: true, assignedGateId: true },
-  });
-  if (!guard || !guard.assignedGateId) {
+  // Get assigned gate from guard session or DB
+  const gateId =
+    user!.gateId ||
+    (
+      await prisma.guard.findUnique({
+        where: { id: user!.id },
+        select: { assignedGateId: true },
+      })
+    )?.assignedGateId;
+
+  if (!gateId) {
     return NextResponse.json(
-      { error: "Guard or gate not found" },
-      { status: 500 }
+      { error: "Guard has no assigned gate" },
+      { status: 400 }
     );
   }
 
@@ -73,9 +77,9 @@ export async function POST(req: NextRequest) {
   const entryLog = await prisma.entryLog.create({
     data: {
       personType: "visitor",
-      personId: pass.id, // use pass ID as person reference
-      gateId: guard.assignedGateId,
-      guardId: guard.id,
+      personId: pass.id,
+      gateId: gateId,
+      guardId: user!.id,
       method: "GUEST_PASS",
       confidence: 1.0,
     },
@@ -87,12 +91,16 @@ export async function POST(req: NextRequest) {
     data: { status: "used", usedAt: now },
   });
 
+  const flatDisplay = pass.flat
+    ? `${pass.flat.building ? pass.flat.building + " – " : ""}${pass.flat.flatNumber}`
+    : "Resident Flat";
+
   return NextResponse.json({
     success: true,
     guestName: pass.guestName,
     guestPhone: pass.guestPhone,
     purpose: pass.purpose,
-    flat: `${pass.flat.building ? pass.flat.building + " – " : ""}${pass.flat.flatNumber}`,
+    flat: flatDisplay,
     entryLogId: entryLog.id,
     trustLevel: 3,
     message: `Guest pass verified. ${pass.guestName} granted entry (Trust Level 3).`,

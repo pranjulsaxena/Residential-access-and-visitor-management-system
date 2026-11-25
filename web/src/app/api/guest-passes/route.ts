@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-utils";
 
 function generatePassCode(): string {
@@ -11,18 +11,15 @@ export async function GET() {
   const { error, user } = await requireAuth("resident");
   if (error) return error;
 
-  const resident = await prisma.resident.findFirst({
-    where: { username: user!.username as string },
-    select: { id: true, flatId: true },
-  });
-  if (!resident) {
-    return NextResponse.json({ error: "Resident not found" }, { status: 404 });
+  const flatId = user!.flatId;
+  if (!flatId) {
+    return NextResponse.json({ error: "Resident flat not found" }, { status: 400 });
   }
 
   // Auto-expire passes that are past validUntil
   await prisma.guestPass.updateMany({
     where: {
-      flatId: resident.flatId,
+      flatId: flatId,
       status: "active",
       validUntil: { lt: new Date() },
     },
@@ -30,7 +27,7 @@ export async function GET() {
   });
 
   const passes = await prisma.guestPass.findMany({
-    where: { flatId: resident.flatId },
+    where: { flatId: flatId },
     orderBy: { createdAt: "desc" },
     take: 50,
   });
@@ -43,12 +40,9 @@ export async function POST(req: NextRequest) {
   const { error, user } = await requireAuth("resident");
   if (error) return error;
 
-  const resident = await prisma.resident.findFirst({
-    where: { username: user!.username as string },
-    select: { id: true, flatId: true, name: true },
-  });
-  if (!resident) {
-    return NextResponse.json({ error: "Resident not found" }, { status: 404 });
+  const flatId = user!.flatId;
+  if (!flatId) {
+    return NextResponse.json({ error: "Resident flat not found" }, { status: 400 });
   }
 
   const body = await req.json();
@@ -70,7 +64,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Generate a unique 6-digit pass code
-  let passCode: string;
+  let passCode: string = "";
   let attempts = 0;
   do {
     passCode = generatePassCode();
@@ -81,11 +75,11 @@ export async function POST(req: NextRequest) {
 
   const pass = await prisma.guestPass.create({
     data: {
-      flatId: resident.flatId,
-      createdBy: resident.id,
+      flatId: flatId,
+      createdBy: user!.id,
       guestName,
       guestPhone: guestPhone || null,
-      passCode: passCode!,
+      passCode: passCode,
       validFrom: validFrom ? new Date(validFrom) : new Date(),
       validUntil: until,
       purpose: purpose || null,
