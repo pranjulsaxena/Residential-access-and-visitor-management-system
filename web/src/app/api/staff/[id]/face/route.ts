@@ -30,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // Get embedding from AI
   const aiForm = new FormData();
-  aiForm.append("file", new Blob([buffer], { type: file.type }), filename);
+  aiForm.append("file", new Blob([new Uint8Array(buffer)], { type: file.type }), filename);
 
   let embedding: number[];
   try {
@@ -46,15 +46,30 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     );
   }
 
-  // We need personId for the FaceProfile — use the staff id itself
-  const faceProfile = await db.faceProfile.create({
-    data: {
-      personId: id,
-      personType: "staff",
-      embedding: JSON.stringify(embedding),
-      photoUrl: `/uploads/faces/staff/${filename}`,
-    },
+  // Check if a FaceProfile already exists for this staff member
+  const existingFp = await db.faceProfile.findFirst({
+    where: { personId: id, personType: "staff" },
   });
+
+  let faceProfile;
+  if (existingFp) {
+    faceProfile = await db.faceProfile.update({
+      where: { id: existingFp.id },
+      data: {
+        embedding: JSON.stringify(embedding),
+        photoUrl: `/uploads/faces/staff/${filename}`,
+      },
+    });
+  } else {
+    faceProfile = await db.faceProfile.create({
+      data: {
+        personId: id,
+        personType: "staff",
+        embedding: JSON.stringify(embedding),
+        photoUrl: `/uploads/faces/staff/${filename}`,
+      },
+    });
+  }
 
   return NextResponse.json({
     success: true,

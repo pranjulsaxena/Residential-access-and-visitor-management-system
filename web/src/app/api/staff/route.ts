@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     },
     include: {
       registeredBy: { select: { name: true, flat: { select: { flatNumber: true } } } },
-      faceProfiles: { select: { id: true, createdAt: true } },
+      faceProfiles: { select: { id: true, createdAt: true, photoUrl: true } },
     },
     orderBy: { name: "asc" },
   });
