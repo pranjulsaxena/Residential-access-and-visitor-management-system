@@ -18,8 +18,11 @@ export default auth((req: NextRequest & { auth: { user?: { role?: string } } | n
 
   const user = req.auth?.user;
 
-  // Not logged in → redirect to login
+  // Not logged in → return 401 JSON for API/uploads requests, redirect UI pages to login
   if (!user) {
+    if (pathname.startsWith("/api/") || pathname.startsWith("/uploads/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("callbackUrl", pathname);
     return NextResponse.redirect(loginUrl);
