@@ -213,10 +213,12 @@ model GuestPass {
   createdBy  String    @map("created_by")
   guestName  String    @map("guest_name")
   guestPhone String?   @map("guest_phone")
-  expectedAt DateTime? @map("expected_at")
+  passCode   String    @unique @map("pass_code")       // 6-digit OTP
+  validFrom  DateTime  @default(now()) @map("valid_from")
   validUntil DateTime  @map("valid_until")
   purpose    String?
-  status     String    @default("active")
+  status     String    @default("active")              // active | used | expired
+  usedAt     DateTime? @map("used_at")
   createdAt  DateTime  @default(now()) @map("created_at")
 
   flat Flat @relation(fields: [flatId], references: [id])

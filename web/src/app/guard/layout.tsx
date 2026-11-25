@@ -1,11 +1,12 @@
 import { Navbar } from "@/components/navbar";
 import Link from "next/link";
-import { Home, Camera, Car, LogIn, LogOut, FileText } from "lucide-react";
+import { Home, Camera, Car, LogIn, LogOut, FileText, Ticket } from "lucide-react";
 
 const links = [
   { href: "/guard", label: "Dashboard", icon: Home },
   { href: "/guard/identify", label: "Identify", icon: Camera },
   { href: "/guard/visitor", label: "New Visitor", icon: FileText },
+  { href: "/guard/pass", label: "Guest Pass", icon: Ticket },
   { href: "/guard/plate", label: "Plate Scan", icon: Car },
   { href: "/guard/entry", label: "Log Entry", icon: LogIn },
   { href: "/guard/exit", label: "Log Exit", icon: LogOut },

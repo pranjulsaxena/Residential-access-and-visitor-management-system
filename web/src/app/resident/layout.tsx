@@ -1,10 +1,11 @@
 import { Navbar } from "@/components/navbar";
 import Link from "next/link";
-import { Home, Bell, Users, Car } from "lucide-react";
+import { Home, Bell, Users, Car, Ticket } from "lucide-react";
 
 const links = [
   { href: "/resident", label: "Home", icon: Home },
   { href: "/resident/approvals", label: "Approvals", icon: Bell },
+  { href: "/resident/passes", label: "Passes", icon: Ticket },
   { href: "/resident/staff", label: "My Staff", icon: Users },
   { href: "/resident/vehicles", label: "Vehicles", icon: Car },
 ];
