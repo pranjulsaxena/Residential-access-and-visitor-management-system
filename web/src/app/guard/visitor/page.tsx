@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +21,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   UserCheck,
+  Car,
+  History,
 } from "lucide-react";
 
 type Flat = { id: string; flatNumber: string; building?: string };
@@ -31,7 +34,7 @@ type VisitResult = {
 
 type PollStatus = {
   status: "pending" | "approved" | "rejected";
-  latestApproval: { notes?: string } | null;
+  latestApproval: { note?: string; notes?: string } | null;
 };
 
 type IdResult = {
@@ -64,6 +67,22 @@ type ImpersonationResult = {
   idPhotoUrl?: string;
 };
 
+type RepeatVisitorMatch = {
+  id: string;
+  name: string;
+  phone?: string | null;
+  _count: { visits: number };
+  visits: Array<{
+    purpose?: string | null;
+    status: string;
+    vehicleNumber?: string | null;
+    flatId: string;
+    flat?: { flatNumber: string; building?: string | null };
+  }>;
+};
+
+const QUICK_PURPOSES = ["Guest Visit", "Delivery", "Cab / Pickup", "Maintenance / Repair"];
+
 export default function NewVisitorPage() {
   const { data: session } = useSession();
   const [step, setStep] = useState<"form" | "waiting" | "done">("form");
@@ -71,11 +90,14 @@ export default function NewVisitorPage() {
   // Form fields
   const [visitorName, setVisitorName] = useState("");
   const [visitorPhone, setVisitorPhone] = useState("");
+  const [visitType, setVisitType] = useState<"visitor" | "delivery" | "contractor" | "cab">("visitor");
   const [purpose, setPurpose] = useState("");
+  const [vehicleNumber, setVehicleNumber] = useState("");
   const [flatId, setFlatId] = useState("");
 
   // Live Face Photo
   const [liveFacePhoto, setLiveFacePhoto] = useState<string | null>(null);
+  const [liveFaceUrl, setLiveFaceUrl] = useState<string | null>(null);
   const [liveFaceFile, setLiveFaceFile] = useState<File | null>(null);
   const liveCameraRef = useRef<HTMLInputElement>(null);
 
@@ -95,13 +117,23 @@ export default function NewVisitorPage() {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState("");
 
-  // Load any pending visitor face from face identify step on mount
+  // On mount: load vehicleNumber from ?vehicleNumber= query param AND any pending face from /guard/identify
   useEffect(() => {
     try {
+      const params = new URLSearchParams(window.location.search);
+      const queryPlate = params.get("vehicleNumber");
+      if (queryPlate) {
+        setVehicleNumber(queryPlate.toUpperCase());
+      }
+
+      const storedFaceUrl = sessionStorage.getItem("pendingVisitorFaceUrl");
+      if (storedFaceUrl) {
+        setLiveFaceUrl(storedFaceUrl);
+      }
+
       const storedFace = sessionStorage.getItem("pendingVisitorFace");
       if (storedFace) {
         setLiveFacePhoto(storedFace);
-        // Convert base64 DataURL to File
         fetch(storedFace)
           .then((res) => res.blob())
           .then((blob) => {
@@ -116,6 +148,15 @@ export default function NewVisitorPage() {
   const { data: flats = [] } = useQuery<Flat[]>({
     queryKey: ["flats"],
     queryFn: () => fetch("/api/flats").then((r) => r.json()),
+  });
+
+  // Lookup repeat visitors when guard types >= 5 phone digits
+  const lookupQuery = visitorPhone.replace(/\D/g, "").length >= 5 ? visitorPhone.trim() : "";
+  const { data: repeatMatches = [] } = useQuery<RepeatVisitorMatch[]>({
+    queryKey: ["visitor-lookup", lookupQuery],
+    queryFn: () =>
+      fetch(`/api/visitors/lookup?q=${encodeURIComponent(lookupQuery)}`).then((r) => r.json()),
+    enabled: lookupQuery.length >= 5,
   });
 
   // Poll visit status every 3 seconds while waiting
@@ -181,7 +222,6 @@ export default function NewVisitorPage() {
         const extractedPhone = data.extracted_data?.phone || data.phone;
         if (extractedPhone && !visitorPhone) setVisitorPhone(extractedPhone);
 
-        // If we already have a live face, auto-trigger impersonation check!
         if (liveFaceFile) {
           runAntiImpersonationCheck(liveFaceFile, file);
         }
@@ -207,11 +247,21 @@ export default function NewVisitorPage() {
     };
     reader.readAsDataURL(file);
 
-    // If ID card photo is already uploaded, trigger check
     if (idPhotoFile) {
       runAntiImpersonationCheck(file, idPhotoFile);
     }
   };
+
+  function applyRepeatVisitor(match: RepeatVisitorMatch) {
+    if (!visitorName) setVisitorName(match.name);
+    if (match.phone) setVisitorPhone(match.phone);
+    const lastVisit = match.visits[0];
+    if (lastVisit) {
+      if (!flatId && lastVisit.flatId) setFlatId(lastVisit.flatId);
+      if (!purpose && lastVisit.purpose) setPurpose(lastVisit.purpose);
+      if (!vehicleNumber && lastVisit.vehicleNumber) setVehicleNumber(lastVisit.vehicleNumber);
+    }
+  }
 
   async function createVisit(e: React.FormEvent) {
     e.preventDefault();
@@ -221,7 +271,6 @@ export default function NewVisitorPage() {
       return;
     }
 
-    // Block submission if HIGH risk impersonation alert and guard has NOT overridden
     if (impersonationResult?.risk_level === "HIGH" && !guardOverride) {
       setFormError(
         "⚠️ IMPERSONATION ALERT: You cannot proceed until you visually verify physical ID and check the manual override box."
@@ -232,6 +281,11 @@ export default function NewVisitorPage() {
     setCreating(true);
 
     try {
+      const storedPhotoPath =
+        impersonationResult?.livePhotoUrl ||
+        liveFaceUrl ||
+        (liveFacePhoto && liveFacePhoto.startsWith("/uploads/") ? liveFacePhoto : undefined);
+
       const payload: Record<string, unknown> = {
         flatId,
         gateId: session?.user.gateId ?? "",
@@ -239,10 +293,11 @@ export default function NewVisitorPage() {
         visitorName,
         visitorPhone,
         purpose,
-        visitType: "visitor",
+        visitType,
+        vehicleNumber: vehicleNumber.trim() || undefined,
         visitorIdType: idResult?.id_type,
         visitorIdNumber: idResult?.id_number,
-        photoUrl: impersonationResult?.livePhotoUrl || liveFacePhoto || undefined,
+        photoUrl: storedPhotoPath,
       };
 
       if (idResult && idResult.rawImageUrl) {
@@ -272,11 +327,11 @@ export default function NewVisitorPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create visit");
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Failed to create visit");
 
-      // Clear session storage on success
       try {
         sessionStorage.removeItem("pendingVisitorFace");
+        sessionStorage.removeItem("pendingVisitorFaceUrl");
       } catch {}
 
       setVisitResult(data);
@@ -286,6 +341,25 @@ export default function NewVisitorPage() {
     } finally {
       setCreating(false);
     }
+  }
+
+  function resetForm() {
+    setStep("form");
+    setVisitorName("");
+    setVisitorPhone("");
+    setVisitType("visitor");
+    setPurpose("");
+    setVehicleNumber("");
+    setFlatId("");
+    setIdResult(null);
+    setIdPhotoFile(null);
+    setLiveFacePhoto(null);
+    setLiveFaceUrl(null);
+    setLiveFaceFile(null);
+    setImpersonationResult(null);
+    setGuardOverride(false);
+    setVisitResult(null);
+    setFormError("");
   }
 
   // ---- Render: Waiting ----
@@ -320,9 +394,11 @@ export default function NewVisitorPage() {
   // ---- Render: Done ----
   if (step === "done" && pollStatus) {
     const approved = pollStatus.status === "approved";
+    const residentNote = pollStatus.latestApproval?.notes || pollStatus.latestApproval?.note;
+
     return (
       <div className="max-w-md mx-auto space-y-4">
-        <Card className={approved ? "border-green-300" : "border-red-300"}>
+        <Card className={approved ? "border-green-300 bg-green-50/40" : "border-red-300 bg-red-50/40"}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               {approved ? (
@@ -330,43 +406,36 @@ export default function NewVisitorPage() {
               ) : (
                 <XCircle className="size-5 text-red-600" />
               )}
-              {approved ? "Entry Approved" : "Entry Rejected"}
+              {approved ? "Entry Approved & Logged" : "Entry Rejected"}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-sm">
               <strong>{visitResult?.visitor.name}</strong> has been{" "}
-              {approved ? "approved to enter" : "denied entry"}.
+              {approved ? "approved and logged into the gate entry register. Allow them inside." : "denied entry."}
             </p>
-            {pollStatus.latestApproval?.notes && (
-              <p className="text-sm text-muted-foreground">
-                Note: {pollStatus.latestApproval.notes}
+            {residentNote && (
+              <p className="text-sm text-muted-foreground bg-background p-2 rounded border">
+                Resident Note: &ldquo;{residentNote}&rdquo;
               </p>
             )}
-            <Button
-              onClick={() => {
-                setStep("form");
-                setVisitorName("");
-                setVisitorPhone("");
-                setPurpose("");
-                setFlatId("");
-                setIdResult(null);
-                setIdPhotoFile(null);
-                setLiveFacePhoto(null);
-                setLiveFaceFile(null);
-                setImpersonationResult(null);
-                setGuardOverride(false);
-                setVisitResult(null);
-              }}
-              className="w-full"
-            >
-              Register Another Visitor
-            </Button>
+            <div className="flex gap-2">
+              <Button onClick={resetForm} className="flex-1">
+                Register Another Visitor
+              </Button>
+              {approved && (
+                <Link href="/guard/exit" className="inline-flex">
+                  <Button variant="outline">Active Exits</Button>
+                </Link>
+              )}
+            </div>
           </CardContent>
         </Card>
       </div>
     );
   }
+
+  const idPreviewSrc = impersonationResult?.idPhotoUrl || idResult?.rawImageUrl || null;
 
   // ---- Render: Main Form ----
   return (
@@ -584,8 +653,7 @@ export default function NewVisitorPage() {
               {impersonationResult.message}
             </p>
 
-            {/* Side-by-side thumbnails if available */}
-            {liveFacePhoto && (
+            {liveFacePhoto && idPreviewSrc && (
               <div className="flex items-center justify-center gap-4 py-1">
                 <div className="text-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -600,7 +668,7 @@ export default function NewVisitorPage() {
                 <div className="text-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={impersonationResult.idPhotoUrl || idResult?.rawImageUrl || "/placeholder.png"}
+                    src={idPreviewSrc}
                     alt="ID Document"
                     className="w-16 h-16 rounded-md object-cover border border-slate-300 shadow-sm mx-auto"
                   />
@@ -609,7 +677,6 @@ export default function NewVisitorPage() {
               </div>
             )}
 
-            {/* Guard Manual Override Checkbox for High-Risk Alerts */}
             {impersonationResult.risk_level === "HIGH" && (
               <div className="rounded-lg bg-red-100/90 border border-red-300 p-2.5 space-y-2">
                 <p className="text-xs font-semibold text-red-900">
@@ -641,28 +708,108 @@ export default function NewVisitorPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={createVisit} className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="vname">Full Name *</Label>
-              <Input
-                id="vname"
-                value={visitorName}
-                onChange={(e) => setVisitorName(e.target.value)}
-                placeholder="Enter visitor's name"
-                required
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="vphone">Phone</Label>
+                <Input
+                  id="vphone"
+                  type="tel"
+                  value={visitorPhone}
+                  onChange={(e) => setVisitorPhone(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="vname">Full Name *</Label>
+                <Input
+                  id="vname"
+                  value={visitorName}
+                  onChange={(e) => setVisitorName(e.target.value)}
+                  placeholder="Enter visitor's name"
+                  required
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="vphone">Phone</Label>
-              <Input
-                id="vphone"
-                type="tel"
-                value={visitorPhone}
-                onChange={(e) => setVisitorPhone(e.target.value)}
-                placeholder="e.g. 9876543210"
-              />
+
+            {/* Returning Visitor Recognition Banner */}
+            {Array.isArray(repeatMatches) && repeatMatches.length > 0 && (
+              <div className="rounded-lg bg-blue-50 border border-blue-200 p-2.5 space-y-1.5 text-xs">
+                <p className="font-semibold text-blue-900 flex items-center gap-1.5">
+                  <History className="size-3.5 text-blue-600" />
+                  Returning Visitor Recognized
+                </p>
+                {repeatMatches.slice(0, 2).map((m) => (
+                  <div key={m.id} className="flex items-center justify-between gap-2 bg-white/80 p-1.5 rounded border border-blue-100">
+                    <div className="min-w-0">
+                      <span className="font-medium text-slate-900">{m.name}</span>
+                      <span className="text-muted-foreground ml-1.5">
+                        · {m._count.visits} prior visit{m._count.visits === 1 ? "" : "s"}
+                        {m.visits[0]?.flat?.flatNumber ? ` (last: Flat ${m.visits[0].flat.flatNumber})` : ""}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-6 text-[11px] px-2 shrink-0"
+                      onClick={() => applyRepeatVisitor(m)}
+                    >
+                      Use Details
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="vtype">Visit Category</Label>
+                <select
+                  id="vtype"
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                  value={visitType}
+                  onChange={(e) =>
+                    setVisitType(e.target.value as "visitor" | "delivery" | "contractor" | "cab")
+                  }
+                >
+                  <option value="visitor">Personal Guest</option>
+                  <option value="delivery">Delivery / Courier</option>
+                  <option value="contractor">Technician / Service</option>
+                  <option value="cab">Cab / Drop-off</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="vplate" className="flex items-center gap-1">
+                  <Car className="size-3.5 text-muted-foreground" /> Vehicle Number (Optional)
+                </Label>
+                <Input
+                  id="vplate"
+                  value={vehicleNumber}
+                  onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                  placeholder="e.g. DL 8C AQ 1234"
+                  className="font-mono uppercase"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
+
+            <div className="space-y-1.5">
               <Label htmlFor="purpose">Purpose *</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_PURPOSES.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setPurpose(chip)}
+                    className={`text-[11px] px-2 py-0.5 rounded border transition-colors ${
+                      purpose === chip
+                        ? "bg-primary text-primary-foreground border-primary font-medium"
+                        : "bg-background hover:bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
               <Input
                 id="purpose"
                 placeholder="e.g. Delivery, Guest Visit, Maintenance"
@@ -671,6 +818,7 @@ export default function NewVisitorPage() {
                 required
               />
             </div>
+
             <div className="space-y-1">
               <Label htmlFor="flat">Visiting Flat *</Label>
               <select

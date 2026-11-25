@@ -88,14 +88,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No primary resident found for this flat" }, { status: 404 });
   }
 
-  // Create Visitor → Visit → IdDocument → ImpersonationCheck → Approval in a transaction
+  // Reuse existing Visitor by exact normalized phone when available, else create a new record
+  const cleanPhone = visitorPhone?.trim() || undefined;
   const result = await db.$transaction(async (tx) => {
-    const visitor = await tx.visitor.create({
-      data: {
-        name: visitorName,
-        phone: visitorPhone,
-      },
-    });
+    let visitor = cleanPhone
+      ? await tx.visitor.findFirst({
+          where: { phone: cleanPhone },
+          orderBy: { createdAt: "desc" },
+        })
+      : null;
+
+    if (visitor) {
+      visitor = await tx.visitor.update({
+        where: { id: visitor.id },
+        data: {
+          name: visitorName.trim(),
+          ...(photoUrl ? { photoUrl } : {}),
+        },
+      });
+    } else {
+      visitor = await tx.visitor.create({
+        data: {
+          name: visitorName.trim(),
+          phone: cleanPhone,
+          ...(photoUrl ? { photoUrl } : {}),
+        },
+      });
+    }
 
     const visit = await tx.visit.create({
       data: {
