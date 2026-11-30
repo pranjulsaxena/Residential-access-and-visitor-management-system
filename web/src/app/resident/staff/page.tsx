@@ -31,6 +31,7 @@ type StaffMember = {
   phone: string | null;
   clearanceLevel: string;
   allowedTimeWindow?: { start: string; end: string } | null;
+  flatAssignments?: Array<{ id: string; flatId: string; flat: { id: string; flatNumber: string; building?: string } }>;
   faceProfiles: { id: string; createdAt: string; photoUrl?: string }[];
   registeredBy?: { name: string; flat?: { flatNumber: string } };
 };
@@ -77,11 +78,57 @@ export default function StaffPage() {
   const [cameraActive, setCameraActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Link existing society staff drawer
+  const [linkingMode, setLinkingMode] = useState(false);
+  const [linkSearch, setLinkSearch] = useState("");
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+
   const { data: staff = [], isLoading } = useQuery<StaffMember[]>({
-    queryKey: ["my-staff", session?.user.id],
-    queryFn: () => fetch(`/api/staff?registeredById=${session?.user.id}`).then((r) => r.json()),
+    queryKey: ["my-staff", session?.user.flatId, session?.user.id],
+    queryFn: () => {
+      const q = session?.user.flatId
+        ? `flatId=${encodeURIComponent(session.user.flatId)}`
+        : `registeredById=${encodeURIComponent(session?.user.id || "")}`;
+      return fetch(`/api/staff?${q}`).then((r) => r.json());
+    },
     enabled: !!session?.user.id,
   });
+
+  const { data: allSocietyStaff = [] } = useQuery<StaffMember[]>({
+    queryKey: ["society-staff-directory"],
+    queryFn: () => fetch("/api/staff").then((r) => r.json()),
+    enabled: linkingMode,
+  });
+
+  const myStaffIds = new Set((Array.isArray(staff) ? staff : []).map((s) => s.id));
+  const linkableStaff = (Array.isArray(allSocietyStaff) ? allSocietyStaff : []).filter(
+    (s) =>
+      !myStaffIds.has(s.id) &&
+      (!linkSearch.trim() ||
+        s.name.toLowerCase().includes(linkSearch.toLowerCase()) ||
+        s.role.toLowerCase().includes(linkSearch.toLowerCase()))
+  );
+
+  async function linkStaffToMyFlat(staffId: string) {
+    setLinkingId(staffId);
+    try {
+      const res = await fetch(`/api/staff/${staffId}/flats`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const d = await res.json();
+        throw new Error(d.error || "Failed to link staff");
+      }
+      qc.invalidateQueries({ queryKey: ["my-staff"] });
+      qc.invalidateQueries({ queryKey: ["society-staff-directory"] });
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setLinkingId(null);
+    }
+  }
 
   // Start webcam
   const startCamera = useCallback(async () => {
@@ -292,10 +339,70 @@ export default function StaffPage() {
             Register domestic staff, configure working-hour windows, and enroll face biometrics
           </p>
         </div>
-        <Button size="sm" onClick={() => setAdding(!adding)} className="bg-violet-600 hover:bg-violet-700">
-          <Plus className="size-4 mr-1" /> Add Staff
-        </Button>
+        <div className="flex gap-1.5">
+          <Button size="sm" variant="outline" onClick={() => setLinkingMode(!linkingMode)}>
+            Link Existing
+          </Button>
+          <Button size="sm" onClick={() => setAdding(!adding)} className="bg-violet-600 hover:bg-violet-700">
+            <Plus className="size-4 mr-1" /> Add Staff
+          </Button>
+        </div>
       </div>
+
+      {/* Link Existing Society Staff */}
+      {linkingMode && (
+        <Card className="border-blue-200 bg-blue-50/30">
+          <CardHeader className="pb-2 flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-sm">Link Existing Society Staff to Your Flat</CardTitle>
+              <CardDescription className="text-xs">
+                Already enrolled staff serving another flat can be linked without re-enrolling their face.
+              </CardDescription>
+            </div>
+            <Button variant="ghost" size="icon-sm" onClick={() => setLinkingMode(false)}>
+              <X className="size-4" />
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Input
+              placeholder="Search existing maids, cooks, or drivers…"
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+              className="h-8 text-xs bg-background"
+            />
+            <div className="max-h-48 overflow-y-auto divide-y bg-background rounded border">
+              {linkableStaff.length === 0 ? (
+                <p className="text-xs text-muted-foreground text-center py-4">
+                  No additional enrolled society staff available to link.
+                </p>
+              ) : (
+                linkableStaff.map((s) => (
+                  <div key={s.id} className="p-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-semibold">{s.name}</span>{" "}
+                      <Badge variant="outline" className="text-[10px] capitalize ml-1">
+                        {s.role}
+                      </Badge>
+                      <span className="text-muted-foreground ml-2">
+                        {s.faceProfiles?.length ? "✓ Face Enrolled" : "Manual"}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 text-xs"
+                      disabled={linkingId === s.id}
+                      onClick={() => linkStaffToMyFlat(s.id)}
+                    >
+                      {linkingId === s.id ? "Linking…" : "Link to My Flat"}
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Trust Level 4 Policy Banner */}
       <div className="rounded-lg bg-violet-50/80 border border-violet-200 p-3 text-xs text-violet-900 flex items-start gap-2.5">

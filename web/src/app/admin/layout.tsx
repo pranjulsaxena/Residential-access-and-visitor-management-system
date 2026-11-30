@@ -1,12 +1,13 @@
 import { Navbar } from "@/components/navbar";
 import Link from "next/link";
-import { Home, Users, Building, Shield, TrendingUp, ShieldAlert } from "lucide-react";
+import { Home, Users, Building, Shield, TrendingUp, ShieldAlert, Briefcase } from "lucide-react";
 
 const links = [
   { href: "/admin", label: "Overview", icon: Home },
   { href: "/admin/residents", label: "Residents", icon: Users },
   { href: "/admin/flats", label: "Flats", icon: Building },
   { href: "/admin/guards", label: "Guards", icon: Shield },
+  { href: "/admin/staff", label: "Staff", icon: Briefcase },
   { href: "/admin/entries", label: "Entry Log", icon: TrendingUp },
   { href: "/admin/security", label: "Security", icon: ShieldAlert },
 ];

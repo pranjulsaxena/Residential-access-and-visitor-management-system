@@ -62,7 +62,8 @@ export const createVehicleSchema = z.object({
 const timeHHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be in HH:MM format");
 
 export const createStaffSchema = z.object({
-  registeredById: z.string().uuid("Invalid resident ID"),
+  registeredById: z.string().uuid("Invalid resident ID").optional(),
+  flatId: z.string().uuid("Invalid flat ID").optional(),
   name: z.string().min(2, "Name required"),
   phone: z.string().optional().or(z.literal("")),
   role: z.string().min(1, "Role required"), // e.g. "maid", "driver"
@@ -70,6 +71,10 @@ export const createStaffSchema = z.object({
   allowedTimeWindow: z
     .object({ start: timeHHMM, end: timeHHMM })
     .optional(),
+});
+
+export const staffFlatAssignmentSchema = z.object({
+  flatId: z.string().uuid("Invalid flat ID").optional(),
 });
 
 export const updateStaffSchema = z.object({

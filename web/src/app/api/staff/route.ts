@@ -32,8 +32,8 @@ export async function GET(req: NextRequest) {
 
 // POST /api/staff
 export async function POST(req: NextRequest) {
-  const { error } = await requireAuth("secretary", "resident");
-  if (error) return error;
+  const { error, user } = await requireAuth("secretary", "resident");
+  if (error || !user) return error;
 
   const body = await req.json();
   const parsed = createStaffSchema.safeParse(body);
@@ -41,18 +41,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { registeredById, ...staffData } = parsed.data;
+  const { registeredById, flatId: explicitFlatId, ...staffData } = parsed.data;
+  const effectiveRegistrarId = registeredById || user.id;
 
-  // Get flat of the registering resident
-  const registrar = await db.resident.findUnique({
-    where: { id: registeredById },
-    select: { flatId: true },
-  });
-  if (!registrar) {
-    return NextResponse.json({ error: "Resident not found" }, { status: 404 });
+  // Resolve target flat from explicit flatId or registrar's flat
+  let targetFlatId = explicitFlatId;
+  if (!targetFlatId) {
+    const registrar = await db.resident.findUnique({
+      where: { id: effectiveRegistrarId },
+      select: { flatId: true },
+    });
+    targetFlatId = registrar?.flatId;
   }
 
-  // Create staff + auto-assign to resident's flat
+  if (!targetFlatId) {
+    return NextResponse.json({ error: "Target flat or resident not found" }, { status: 404 });
+  }
+
   const staff = await db.staff.create({
     data: {
       name: staffData.name.trim(),
@@ -60,9 +65,9 @@ export async function POST(req: NextRequest) {
       role: staffData.role,
       clearanceLevel: staffData.clearanceLevel || "flat",
       allowedTimeWindow: staffData.allowedTimeWindow ?? undefined,
-      registeredById,
+      registeredById: effectiveRegistrarId,
       flatAssignments: {
-        create: { flatId: registrar.flatId },
+        create: { flatId: targetFlatId },
       },
     },
     include: {
