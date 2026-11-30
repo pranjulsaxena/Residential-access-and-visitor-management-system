@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/status-badge";
+import { buildCsvContent } from "@/lib/csv";
 import {
   Search,
   LogIn,
@@ -21,6 +22,7 @@ import {
   CheckCircle2,
   Calendar,
   X,
+  Download,
 } from "lucide-react";
 
 type EntryLogItem = {
@@ -129,6 +131,56 @@ export default function EntriesPage() {
     setSelectedDate("");
   }
 
+  function handleExportCsv() {
+    if (!entries.length) return;
+    const headers = [
+      "Entry ID",
+      "Person Name",
+      "Category",
+      "Phone",
+      "Flat",
+      "Building",
+      "Vehicle Number",
+      "Gate",
+      "Verified By Guard",
+      "Method",
+      "Confidence",
+      "Entry Time",
+      "Exit Time",
+      "Status",
+      "Duration",
+    ];
+    const rows = entries.map((e) => [
+      e.id,
+      e.personName,
+      e.personType,
+      e.personPhone || "",
+      e.flatNumber || "",
+      e.building || "",
+      e.vehicleNumber || e.plateScan?.extractedNumber || "",
+      e.gate?.name || "",
+      e.guard?.name || "",
+      e.method,
+      e.confidence != null ? `${Math.round(e.confidence * 100)}%` : "",
+      new Date(e.entryTime).toISOString(),
+      e.exitTime ? new Date(e.exitTime).toISOString() : "",
+      e.exitTime ? "Exited" : "Inside",
+      getDurationString(e.entryTime, e.exitTime),
+    ]);
+
+    const csv = buildCsvContent(headers, rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const dateTag = selectedDate || new Date().toISOString().split("T")[0];
+    link.href = url;
+    link.download = `ravs_entry_logs_${dateTag}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   const hasActiveFilters = search || selectedType !== "all" || selectedStatus !== "all" || selectedDate;
 
   return (
@@ -136,7 +188,7 @@ export default function EntriesPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Access & In/Out Tracker</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Access &amp; In/Out Tracker</h1>
           <p className="text-sm text-muted-foreground">
             Search visitors, residents, and staff to monitor entry times, exit times, and premises duration.
           </p>
@@ -148,6 +200,15 @@ export default function EntriesPage() {
               <RefreshCw className="size-3 animate-spin" /> Syncing
             </Badge>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportCsv}
+            disabled={entries.length === 0}
+            className="gap-1.5 h-8 text-xs"
+          >
+            <Download className="size-3.5" /> Export CSV
+          </Button>
           <Button
             variant="outline"
             size="sm"
