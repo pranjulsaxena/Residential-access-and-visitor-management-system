@@ -157,6 +157,9 @@ export async function POST(req: NextRequest) {
           similarityScore: impersonationCheck.similarityScore,
           result: impersonationCheck.result,
           guardDecision: impersonationCheck.guardDecision || null,
+          ...(impersonationCheck.previousUsage
+            ? { previousUsage: impersonationCheck.previousUsage as object }
+            : {}),
         },
       });
     }

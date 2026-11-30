@@ -117,6 +117,7 @@ export const createVisitSchema = z.object({
       livePhotoUrl: z.string(),
       idPhotoUrl: z.string(),
       guardDecision: z.string().optional(),
+      previousUsage: z.record(z.string(), z.unknown()).optional(),
     })
     .optional(),
 });

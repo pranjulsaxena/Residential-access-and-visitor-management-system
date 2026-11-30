@@ -44,6 +44,12 @@ type IdResult = {
   name?: string;
   id_number?: string;
   dob?: string;
+  format_valid?: boolean | null;
+  previous_usage?: {
+    count: number;
+    priorNames: string[];
+    suspicious: boolean;
+  } | null;
   rawImageUrl?: string;
   extracted_data?: {
     name?: string;
@@ -307,6 +313,7 @@ export default function NewVisitorPage() {
           extractedData: idResult.extracted_data || {},
           rawImageUrl: idResult.rawImageUrl,
           idNumber: idResult.id_number || undefined,
+          formatValid: idResult.format_valid ?? undefined,
         };
       }
 
@@ -317,6 +324,7 @@ export default function NewVisitorPage() {
           livePhotoUrl: impersonationResult.livePhotoUrl || "",
           idPhotoUrl: impersonationResult.idPhotoUrl || "",
           guardDecision: guardOverride ? "manual_override_approved" : "auto_verified",
+          previousUsage: idResult?.previous_usage ?? undefined,
         };
       }
 
@@ -586,7 +594,19 @@ export default function NewVisitorPage() {
                     <span className="font-mono">
                       {idResult.id_number ?? idResult.extracted_data?.id_number ?? "—"}
                     </span>
+                    {idResult.format_valid === true && (
+                      <span className="ml-2 text-green-700 font-medium">✓ Valid Format</span>
+                    )}
+                    {idResult.format_valid === false && (
+                      <span className="ml-2 text-red-700 font-semibold">⚠ Invalid ID Format</span>
+                    )}
                   </p>
+                  {idResult.previous_usage?.suspicious && (
+                    <p className="col-span-2 text-red-800 bg-red-100 border border-red-300 rounded px-2 py-1 font-semibold">
+                      🚨 ID Reuse Alert: Previously used under different name(s):{" "}
+                      {idResult.previous_usage.priorNames.join(", ")}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

@@ -1,6 +1,6 @@
 import { Navbar } from "@/components/navbar";
 import Link from "next/link";
-import { Home, Users, Building, Shield, TrendingUp } from "lucide-react";
+import { Home, Users, Building, Shield, TrendingUp, ShieldAlert } from "lucide-react";
 
 const links = [
   { href: "/admin", label: "Overview", icon: Home },
@@ -8,6 +8,7 @@ const links = [
   { href: "/admin/flats", label: "Flats", icon: Building },
   { href: "/admin/guards", label: "Guards", icon: Shield },
   { href: "/admin/entries", label: "Entry Log", icon: TrendingUp },
+  { href: "/admin/security", label: "Security", icon: ShieldAlert },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
