@@ -20,6 +20,7 @@ import {
   XCircle,
   Copy,
   Check,
+  Ban,
 } from "lucide-react";
 
 type GuestPass = {
@@ -30,7 +31,7 @@ type GuestPass = {
   purpose: string | null;
   validFrom: string;
   validUntil: string;
-  status: "active" | "used" | "expired";
+  status: "active" | "used" | "expired" | "revoked";
   usedAt: string | null;
   createdAt: string;
 };
@@ -46,6 +47,12 @@ function StatusBadge({ status }: { status: GuestPass["status"] }) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
         <Check className="h-3 w-3" /> Used
+      </span>
+    );
+  if (status === "revoked")
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">
+        <Ban className="h-3 w-3" /> Revoked
       </span>
     );
   return (
@@ -94,14 +101,19 @@ function fmt(dt: string) {
   });
 }
 
-// Default validFrom = now, default validUntil = end of today
+// Format Date as YYYY-MM-DDTHH:mm in the user's local timezone for <input type="datetime-local">
+function toLocalDateTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function defaultFrom() {
-  return new Date().toISOString().slice(0, 16);
+  return toLocalDateTimeInput(new Date());
 }
 function defaultUntil() {
   const d = new Date();
   d.setHours(23, 59, 0, 0);
-  return d.toISOString().slice(0, 16);
+  return toLocalDateTimeInput(d);
 }
 
 export default function PassesPage() {
@@ -124,10 +136,15 @@ export default function PassesPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof form) => {
+      const payload = {
+        ...data,
+        validFrom: data.validFrom ? new Date(data.validFrom).toISOString() : undefined,
+        validUntil: new Date(data.validUntil).toISOString(),
+      };
       const res = await fetch("/api/guest-passes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to create pass");
@@ -146,6 +163,19 @@ export default function PassesPage() {
       setFormError("");
     },
     onError: (e: Error) => setFormError(e.message),
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/guest-passes/${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to revoke pass");
+      return json;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["guest-passes"] });
+    },
+    onError: (e: Error) => alert(e.message),
   });
 
   function handleSubmit(e: React.FormEvent) {
@@ -321,6 +351,20 @@ export default function PassesPage() {
                         )}
                         <PassCodeDisplay code={pass.passCode} />
                       </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 h-7 gap-1"
+                        disabled={revokeMutation.isPending}
+                        onClick={() => {
+                          if (confirm(`Revoke guest pass for ${pass.guestName}?`)) {
+                            revokeMutation.mutate(pass.id);
+                          }
+                        }}
+                      >
+                        <Ban className="h-3 w-3" />
+                        Revoke
+                      </Button>
                     </div>
                     <div className="mt-3 flex items-center gap-1 text-xs text-slate-500">
                       <Clock className="h-3 w-3" />
@@ -360,6 +404,8 @@ export default function PassesPage() {
                     <p className="text-xs text-slate-400 mt-1">
                       {pass.status === "used" && pass.usedAt
                         ? `Used at ${fmt(pass.usedAt)}`
+                        : pass.status === "revoked"
+                        ? "Revoked by resident"
                         : `Expired ${fmt(pass.validUntil)}`}
                     </p>
                   </CardContent>

@@ -36,6 +36,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (pass.status === "revoked") {
+    return NextResponse.json(
+      { error: "This pass has been revoked by the resident" },
+      { status: 410 }
+    );
+  }
+
   if (pass.status === "expired" || pass.validUntil < now) {
     await prisma.guestPass.update({
       where: { id: pass.id },
